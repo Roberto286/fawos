@@ -4,6 +4,8 @@ Description=Create XDG user directories (Downloads, Documents, ...)
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/xdg-user-dirs-update
+# xdg-download resolves nothing for Chromium's sandbox here; the explicit path does.
+ExecStart=/usr/bin/flatpak override --user --filesystem=~/Downloads org.chromium.Chromium
 
 [Install]
 WantedBy=default.target
