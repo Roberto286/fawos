@@ -1,0 +1,9 @@
+[Unit]
+Description=Create XDG user directories (Downloads, Documents, ...)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/xdg-user-dirs-update
+
+[Install]
+WantedBy=default.target

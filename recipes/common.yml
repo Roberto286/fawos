@@ -99,6 +99,7 @@ modules:
         - wtype
         - argon2
         - jq
+        - xdg-user-dirs
 
         # Gaming: controller udev rules only; Steam itself is per-machine (dotfiles)
         - steam-devices

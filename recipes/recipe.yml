@@ -50,6 +50,7 @@ modules:
     user:
       enabled:
         - fawos-setup.service
+        - fawos-xdg-user-dirs.service
         - gcr-ssh-agent.socket
         - podman.socket
         - dfiles.service
