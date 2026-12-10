@@ -14,15 +14,44 @@ def load(name):
     return yaml.safe_load((RECIPES / name).read_text())
 
 
+def includes(name):
+    return [m["from-file"] for m in load(name)["modules"] if m.get("from-file")]
+
+
+def modules(name, _seen=()):
+    """The effective module list, with `from-file` includes expanded."""
+    if name in _seen:
+        raise ValueError(f"cyclic from-file: {' -> '.join(_seen + (name,))}")
+    out = []
+    for m in load(name)["modules"]:
+        inc = m.get("from-file")
+        if not inc:
+            out.append(m)
+        else:
+            out.extend(modules(inc, _seen + (name,)))
+    return out
+
+
 def flat_types(name):
-    return [m.get("type") or m.get("from-file") for m in load(name)["modules"]]
+    return [m["type"] for m in modules(name)]
+
+
+def flatpaks(name):
+    return {
+        p
+        for m in modules(name)
+        if m.get("type") == "default-flatpaks"
+        for c in m["configurations"]
+        for p in c.get("install", [])
+    }
 
 
 @unittest.skipUnless(yaml, "PyYAML not installed")
 class RecipeSplitTests(unittest.TestCase):
-    def test_recipes_parse_and_include_common(self):
+    def test_recipes_parse_and_include_the_shared_files(self):
         for name in ("recipe.yml", "recipe-desktop.yml"):
-            self.assertIn("common.yml", flat_types(name))
+            self.assertIn("common.yml", includes(name), name)
+            self.assertIn("flatpaks.yml", includes(name), name)
         self.assertEqual(load("recipe-desktop.yml")["name"], "fawos-desktop")
 
     def test_gaming_pieces_only_in_desktop(self):
@@ -58,6 +87,25 @@ class AutoUpdateTests(unittest.TestCase):
 
 
 @unittest.skipUnless(yaml, "PyYAML not installed")
+class FlatpakListTests(unittest.TestCase):
+    """The list is shared, so it cannot drift between the two images again."""
+
+    def test_laptop_flatpaks_are_a_subset_of_desktop(self):
+        missing = flatpaks("recipe.yml") - flatpaks("recipe-desktop.yml")
+        self.assertFalse(missing, f"missing from recipe-desktop.yml: {sorted(missing)}")
+
+    def test_shared_list_has_thunderbird_and_localsend(self):
+        shared = flatpaks("flatpaks.yml")
+        self.assertTrue(
+            {"org.mozilla.thunderbird", "org.localsend.localsend_app"} <= shared, shared
+        )
+
+    def test_steam_only_on_the_desktop_image(self):
+        self.assertIn("com.valvesoftware.Steam", flatpaks("recipe-desktop.yml"))
+        self.assertNotIn("com.valvesoftware.Steam", flatpaks("recipe.yml"))
+
+
+@unittest.skipUnless(yaml, "PyYAML not installed")
 class LocalSendTests(unittest.TestCase):
     """LocalSend must be installed everywhere *and* reachable from a phone.
 
@@ -67,14 +115,7 @@ class LocalSendTests(unittest.TestCase):
 
     def test_installed_in_both_images(self):
         for name in ("recipe.yml", "recipe-desktop.yml"):
-            flatpaks = [
-                p
-                for m in load(name)["modules"]
-                if m.get("type") == "default-flatpaks"
-                for c in m["configurations"]
-                for p in c.get("install", [])
-            ]
-            self.assertIn("org.localsend.localsend_app", flatpaks, name)
+            self.assertIn("org.localsend.localsend_app", flatpaks(name), name)
 
     def test_inbound_ports_open_in_public_zone(self):
         import xml.etree.ElementTree as ET
@@ -92,24 +133,6 @@ class LocalSendTests(unittest.TestCase):
         for name in ("recipe.yml", "recipe-desktop.yml"):
             m = [m for m in load(name)["modules"] if m.get("type") == "systemd"][-1]
             self.assertIn("fawos-firewall.service", m["system"]["enabled"], name)
-
-
-@unittest.skipUnless(yaml, "PyYAML not installed")
-class FlatpakParityTests(unittest.TestCase):
-    """recipe-desktop.yml duplicates the flatpak list; keep it a superset."""
-
-    def flatpaks(self, name):
-        return {
-            p
-            for m in load(name)["modules"]
-            if m.get("type") == "default-flatpaks"
-            for c in m["configurations"]
-            for p in c.get("install", [])
-        }
-
-    def test_desktop_offers_every_laptop_flatpak(self):
-        missing = self.flatpaks("recipe.yml") - self.flatpaks("recipe-desktop.yml")
-        self.assertFalse(missing, f"missing from recipe-desktop.yml: {sorted(missing)}")
 
 
 if __name__ == "__main__":

@@ -66,6 +66,7 @@ jobs:
           files = (".github/workflows/build.yml",
                    ".github/workflows/build-iso.yml",
                    "recipes/common.yml",
+                   "recipes/flatpaks.yml",
                    "recipes/recipe.yml",
                    "recipes/recipe-desktop.yml")
           for f in files:

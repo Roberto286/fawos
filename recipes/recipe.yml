@@ -13,22 +13,7 @@ modules:
     env:
       DRACUT_NO_XATTR: "1"
 
-  - type: default-flatpaks
-    configurations:
-      - notify: true
-        scope: system
-        install:
-          - org.chromium.Chromium
-          - org.chromium.Chromium.Codecs
-          - org.gnome.Loupe
-          - com.bitwarden.desktop
-          - org.libreoffice.LibreOffice
-          - io.github.flattool.Warehouse
-          - com.github.tchx84.Flatseal
-          - org.gnome.Papers
-          - org.gnome.Showtime
-          - org.localsend.localsend_app
-          - org.mozilla.thunderbird
+  - from-file: flatpaks.yml
 
   - type: signing
 
