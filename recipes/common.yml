@@ -84,6 +84,9 @@ modules:
         - ripgrep     
         - fd-find
         - mise
+        # mise installs Node 26 from nodejs.org, whose binary links libatomic.so.1;
+        # the base image does not ship it, so every node upgrade fails and rolls back.
+        - libatomic
         - gh
         - fzf
         - gcc
