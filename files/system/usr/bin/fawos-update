@@ -323,6 +323,7 @@ apply_all() {
         systemctl --user start --wait chezmoi-update.service || dotfiles_failed=1
         if drift=$(chezmoi status --exclude=scripts 2>/dev/null) && [[ -n $drift ]]; then
             printf '\nDotfiles differing from the repo (save: chezmoi re-add; discard: chezmoi apply --force <file>):\n%s\n' "$drift"
+            dotfiles_failed=1
         fi
     fi
     wants dms && start_job 'DMS plugins [apply]' dms plugins restore
@@ -400,7 +401,7 @@ if (( ${#failed[@]} )); then
     exit 1
 fi
 if (( dotfiles_failed )); then
-    printf '\nUpdates applied, but dotfiles did not: chezmoi found files changed both locally and in the repo.\nSee them with: chezmoi status; keep yours: chezmoi re-add <file>; take the repo version: chezmoi apply --force <file>\n' >&2
+    printf '\nUpdates applied, but dotfiles need attention: local changes were kept or chezmoi failed.\nSee them with: chezmoi status; keep yours: chezmoi re-add <file>; take the repo version: chezmoi apply --force <file>\n' >&2
     exit 1
 fi
 printf '\nAll updates applied. Reboot to activate a staged system image.\n'

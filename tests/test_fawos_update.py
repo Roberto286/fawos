@@ -188,5 +188,33 @@ class ImageDelayTests(unittest.TestCase):
         self.assertIn(f"image: 19700101 -> {today}", forced.stdout)
 
 
+FAKE_SYSTEMCTL = "#!/usr/bin/bash\nexit 0\n"
+FAKE_CHEZMOI = """#!/usr/bin/bash
+if [[ ${1-} == status ]]; then printf '%s' "${DRIFT-}"; fi
+exit 0
+"""
+
+
+@unittest.skipIf(os.geteuid() == 0, "script refuses to run as root")
+class DotfilesDriftTests(unittest.TestCase):
+    def run_dotfiles_step(self, drift):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            install_fakes(tmp, {"systemctl": FAKE_SYSTEMCTL, "chezmoi": FAKE_CHEZMOI})
+            env = {"PATH": f"{tmp}:/usr/bin", "DRIFT": drift}
+            return subprocess.run(
+                [str(SCRIPT), "dotfiles"], env=env, capture_output=True, text=True, timeout=20
+            )
+
+    def test_drift_fails_even_when_the_unit_succeeds(self):
+        result = self.run_dotfiles_step("AD .config/niri/dms/cursor.kdl\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(".config/niri/dms/cursor.kdl", result.stdout)
+
+    def test_clean_status_succeeds(self):
+        result = self.run_dotfiles_step("")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
