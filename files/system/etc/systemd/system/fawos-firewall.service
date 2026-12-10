@@ -1,0 +1,16 @@
+[Unit]
+Description=Open the LocalSend ports in the active firewalld zone
+Documentation=man:firewall-cmd(1)
+Wants=firewalld.service
+After=firewalld.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# firewalld copies the zone it finds at install time into /etc and keeps that
+# copy, so the zone shipped in the image loses on machines that already exist.
+# Reconcile every boot: 53317/tcp carries files, 53317/udp is discovery.
+ExecStart=/bin/sh -c 'changed=; for p in 53317/tcp 53317/udp; do firewall-cmd --permanent --zone=public --query-port="$p" >/dev/null 2>&1 || { firewall-cmd --permanent --zone=public --add-port="$p"; changed=1; }; done; [ -z "$changed" ] || firewall-cmd --reload'
+
+[Install]
+WantedBy=multi-user.target

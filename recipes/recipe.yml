@@ -40,6 +40,7 @@ modules:
         - fawos-snapper-home.service
         - fawos-home-subvolumes.service
         - fawos-power-profile.service
+        - fawos-firewall.service
         - snapper-timeline.timer
         - snapper-cleanup.timer
         - fawos-btrfs-scrub.timer

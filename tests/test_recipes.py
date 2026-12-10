@@ -86,6 +86,31 @@ class LocalSendTests(unittest.TestCase):
         services = {s.get("name") for s in zone.iter("service")}
         self.assertTrue({"ssh", "mdns", "dhcpv6-client"} <= services, services)
 
+    def test_reconciler_unit_enabled_in_both_images(self):
+        # firewalld keeps its own copy of the zone in /etc, so the zone shipped in
+        # the image is not enough on machines that already exist.
+        for name in ("recipe.yml", "recipe-desktop.yml"):
+            m = [m for m in load(name)["modules"] if m.get("type") == "systemd"][-1]
+            self.assertIn("fawos-firewall.service", m["system"]["enabled"], name)
+
+
+@unittest.skipUnless(yaml, "PyYAML not installed")
+class FlatpakParityTests(unittest.TestCase):
+    """recipe-desktop.yml duplicates the flatpak list; keep it a superset."""
+
+    def flatpaks(self, name):
+        return {
+            p
+            for m in load(name)["modules"]
+            if m.get("type") == "default-flatpaks"
+            for c in m["configurations"]
+            for p in c.get("install", [])
+        }
+
+    def test_desktop_offers_every_laptop_flatpak(self):
+        missing = self.flatpaks("recipe.yml") - self.flatpaks("recipe-desktop.yml")
+        self.assertFalse(missing, f"missing from recipe-desktop.yml: {sorted(missing)}")
+
 
 if __name__ == "__main__":
     unittest.main()
