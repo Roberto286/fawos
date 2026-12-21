@@ -38,14 +38,15 @@ fawos-update
 
 The command updates:
 
-- The system image with `sudo bootc upgrade`, including the kernel, RPM packages, and the mise/chezmoi executables. This downloads the latest published fawos image; it does not rebuild it or run DNF on the host.
+- The system image with `sudo bootc upgrade`, including the kernel, RPM packages, and the mise/chezmoi executables. This downloads the latest published fawos image; it does not rebuild it or run DNF on the host. A machine still pinned to a dated tag by an older `fawos-update` is switched back to `:latest` first.
 - Flatpak applications and runtimes in both the default system installation and the current user's installation. Only the system installation uses sudo.
-- Dotfiles through the existing `chezmoi-update.service` user service. The chezmoi policy is `skip`: dotfiles you changed locally are never overwritten and the unit does not fail; `fawos-update` lists them and exits with status 1. Save with `chezmoi re-add`, or discard with `chezmoi apply --force <file>`.
+- Dotfiles through the existing `chezmoi-update.service` user service. The chezmoi policy is `skip`: dotfiles you changed locally are never overwritten and the unit does not fail; `fawos-update` lists them as a note without failing. Save with `chezmoi re-add`, or discard with `chezmoi apply --force <file>`.
+- Distrobox containers with `distrobox upgrade --all`, and DMS plugins with `dms plugins restore`.
 - Tools in the user's global mise configuration with `mise upgrade --global --yes`. Version ranges and exact pins are respected; project configurations and project lockfiles are not changed, regardless of the current directory.
 
 Failed steps are listed at the end and the command exits with status 1; other steps are still attempted. Interrupting the command stops it. Successful updates are not rolled back when another step fails.
 
-There is no automatic reboot. Reboot manually to activate any staged system image; Flatpak, dotfile, and mise updates apply separately. Automatic update timers from the base image remain enabled. Firmware flashing and updates inside Distrobox or other containers are not performed.
+There is no automatic reboot. Reboot manually to activate any staged system image; Flatpak, dotfile, and mise updates apply separately. The base image's automatic update timers are disabled so nothing updates behind `fawos-update`'s back. Firmware flashing is not performed.
 
 ## Kernel
 

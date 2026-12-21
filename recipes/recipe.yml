@@ -17,30 +17,4 @@ modules:
 
   - type: signing
 
-  - type: systemd
-    system:
-      enabled:
-        - greetd
-        - fawos-normalize-home.service
-        - fawos-snapper-home.service
-        - fawos-home-subvolumes.service
-        - fawos-power-profile.service
-        - fawos-firewall.service
-        - snapper-timeline.timer
-        - snapper-cleanup.timer
-        - fawos-btrfs-scrub.timer
-      # Stock auto-updaters ignore the 7-day hold; fawos-update-notify.service replaces them.
-      disabled:
-        - bootc-fetch-apply-updates.timer
-        - flatpak-system-updates.timer
-    user:
-      enabled:
-        - fawos-setup.service
-        - fawos-xdg-user-dirs.service
-        - gcr-ssh-agent.socket
-        - podman.socket
-        - dfiles.service
-        - fawos-update-notify.service
-        - fawos-librepods-watch.service
-      disabled:
-        - flatpak-user-updates.timer
+  - from-file: systemd.yml

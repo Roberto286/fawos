@@ -152,8 +152,10 @@ class UnitTests(unittest.TestCase):
         self.assertIn("fawos-power-profile.service", text)
 
     def test_both_images_enable_the_unit(self):
+        shared = (ROOT / "recipes/systemd.yml").read_text()
+        self.assertIn("fawos-power-profile.service", shared)
         for recipe in ("recipe.yml", "recipe-desktop.yml"):
-            self.assertIn("fawos-power-profile.service",
+            self.assertIn("- from-file: systemd.yml",
                           (ROOT / "recipes" / recipe).read_text())
 
 

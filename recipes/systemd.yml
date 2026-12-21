@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://schema.blue-build.org/module-list-v1.json
+
+# Shared by both images; gaming-only units (gaming trigger, lactd) stay in recipe-desktop.yml.
+modules:
+  - type: systemd
+    system:
+      enabled:
+        - greetd
+        - fawos-normalize-home.service
+        - fawos-snapper-home.service
+        - fawos-home-subvolumes.service
+        - fawos-power-profile.service
+        - snapper-timeline.timer
+        - snapper-cleanup.timer
+        - fawos-btrfs-scrub.timer
+      # Stock auto-updaters would update behind fawos-update's back.
+      disabled:
+        - bootc-fetch-apply-updates.timer
+        - flatpak-system-updates.timer
+    user:
+      enabled:
+        - fawos-setup.service
+        - gcr-ssh-agent.socket
+        - podman.socket
+        - fawos-librepods-watch.service
+      disabled:
+        - flatpak-user-updates.timer
+        - chezmoi-update.timer

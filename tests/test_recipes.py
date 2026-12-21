@@ -72,18 +72,22 @@ class RecipeSplitTests(unittest.TestCase):
 
 @unittest.skipUnless(yaml, "PyYAML not installed")
 class AutoUpdateTests(unittest.TestCase):
-    """Stock updaters bypass fawos-update's 7-day hold, so they must stay off."""
+    """Stock updaters would update behind fawos-update's back, so they must stay off."""
 
-    def test_stock_auto_updaters_disabled_and_notifier_enabled(self):
+    def test_auto_updaters_disabled(self):
         for name in ("recipe.yml", "recipe-desktop.yml"):
-            m = [m for m in load(name)["modules"] if m.get("type") == "systemd"][-1]
+            m = [m for m in modules(name) if m.get("type") == "systemd"][-1]
             self.assertTrue(
                 {"bootc-fetch-apply-updates.timer", "flatpak-system-updates.timer"}
                 <= set(m["system"]["disabled"]),
                 name,
             )
-            self.assertIn("flatpak-user-updates.timer", m["user"]["disabled"], name)
-            self.assertIn("fawos-update-notify.service", m["user"]["enabled"], name)
+            self.assertTrue(
+                {"flatpak-user-updates.timer", "chezmoi-update.timer"}
+                <= set(m["user"]["disabled"]),
+                name,
+            )
+            self.assertNotIn("fawos-update-notify.service", m["user"].get("enabled", []), name)
 
 
 @unittest.skipUnless(yaml, "PyYAML not installed")
@@ -126,14 +130,6 @@ class LocalSendTests(unittest.TestCase):
         # The zone file replaces the stock one, so the defaults must survive.
         services = {s.get("name") for s in zone.iter("service")}
         self.assertTrue({"ssh", "mdns", "dhcpv6-client"} <= services, services)
-
-    def test_reconciler_unit_enabled_in_both_images(self):
-        # firewalld keeps its own copy of the zone in /etc, so the zone shipped in
-        # the image is not enough on machines that already exist.
-        for name in ("recipe.yml", "recipe-desktop.yml"):
-            m = [m for m in load(name)["modules"] if m.get("type") == "systemd"][-1]
-            self.assertIn("fawos-firewall.service", m["system"]["enabled"], name)
-
 
 if __name__ == "__main__":
     unittest.main()

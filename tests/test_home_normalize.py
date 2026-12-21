@@ -27,7 +27,9 @@ class NormalizeHomeTests(unittest.TestCase):
         self.assertIn("Before=greetd.service", unit)
 
     def test_unit_is_enabled_in_recipe(self):
-        self.assertIn("- fawos-normalize-home.service", RECIPE.read_text())
+        self.assertIn("- from-file: systemd.yml", RECIPE.read_text())
+        self.assertIn("- fawos-normalize-home.service",
+                      (ROOT / "recipes/systemd.yml").read_text())
 
 
 if __name__ == "__main__":

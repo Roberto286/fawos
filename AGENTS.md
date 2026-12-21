@@ -19,8 +19,8 @@ BlueBuild recipe repo that builds the immutable `ghcr.io/roberto286/fawos` bootc
 
 `files/system/usr/bin/fawos-update` has a strict contract the tests pin down:
 
-- Accepts only `--check` and step names (`image flatpak dotfiles dms mise`); anything else → exit 2. Running as root (even via sudo) → exit 2.
-- Image, flatpak and mise updates are held back 7 days (`MIN_AGE_DAYS`): image = newest daily `YYYYMMDD` tag ≥7 days old via `bootc switch`, flatpak = newest commit ≥7 days old via `--commit`, mise = `--minimum-release-age`. Never downgrades. `--check` only reports.
+- Accepts only `--check` and step names (`image flatpak distrobox dotfiles dms mise`); anything else → exit 2. Running as root (even via sudo) → exit 2.
+- No age hold and no cross-tool rollback: each step uses its tool's native update command (`bootc upgrade`, `flatpak update` + `uninstall --unused`, `distrobox upgrade --all`, `mise upgrade --global --yes`), independent steps run in parallel. A machine still pinned to a dated `YYYYMMDD` tag is switched back to `:latest` first. `--check` only reports (exit 100 when updates are pending).
 - Failed update steps are accumulated and reported, then exit 1 — steps that don't depend on each other must keep running after one fails.
 - Shell is bash with `set -uo pipefail` and INT/TERM traps (exit 130/143).
 - Change any of these and `tests/test_fawos_update.py` breaks.
