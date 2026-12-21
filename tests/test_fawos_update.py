@@ -1,7 +1,9 @@
 import os
 from pathlib import Path
+import select
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -146,6 +148,57 @@ class UpdateExecutionTests(unittest.TestCase):
         result, _ = self.run_update(("--check", "flatpak"), {"flatpak": FAKE_FLATPAK})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Everything is up to date.", result.stdout)
+
+    def test_tty_status_shows_spinner_and_step_count(self):
+        try:
+            import pty
+        except ImportError:
+            self.skipTest("pty unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            install_fakes(
+                tmp,
+                {
+                    "sudo": FAKE_SUDO,
+                    "flatpak": "#!/usr/bin/bash\nsleep 0.4\necho fake-flatpak-output\n",
+                },
+            )
+            master, slave = pty.openpty()
+            try:
+                proc = subprocess.Popen(
+                    [str(SCRIPT), "flatpak"],
+                    stdin=slave,
+                    stdout=slave,
+                    stderr=slave,
+                    env={"PATH": f"{tmp}:/usr/bin"},
+                )
+                os.close(slave)
+                slave = None
+                chunks = []
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    ready, _, _ = select.select([master], [], [], 0.2)
+                    if ready:
+                        try:
+                            data = os.read(master, 4096)
+                        except OSError:
+                            break
+                        if not data:
+                            break
+                        chunks.append(data)
+                    elif proc.poll() is not None:
+                        break
+                else:
+                    proc.kill()
+                proc.wait(timeout=5)
+            finally:
+                if slave is not None:
+                    os.close(slave)
+                os.close(master)
+        output = b"".join(chunks).decode(errors="replace")
+        self.assertEqual(proc.returncode, 0, output)
+        self.assertRegex(output, r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] \d+/1 steps done")
+        self.assertIn("fake-flatpak-output", output)
 
 
 FAKE_CHEZMOI = """#!/usr/bin/bash

@@ -32,6 +32,15 @@ trap 'exit 143' TERM
 state=$(mktemp -d -t fawos-update.XXXXXX) || exit 1
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$state"' EXIT
 
+declare -A job_step=() step_remaining=()
+SPIN=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+spin_i=0
+ui=0
+[[ $mode == apply && -t 2 ]] && ui=1
+total=0
+done_count=0
+apply_start=0
+
 failed=()
 job_count=0
 declare -A job_label=() job_log=()
@@ -43,21 +52,56 @@ pending() { printf '%s\n' "$*" | tee -a "$state/pending"; }
 
 # Background step: output is buffered and printed by finish_jobs when the step ends.
 start_job() {
-    local label=$1 log="$state/log.$(( ++job_count ))"
-    shift
+    local label=$1 step=$2 log="$state/log.$(( ++job_count ))"
+    shift 2
     "$@" >"$log" 2>&1 &
     job_label[$!]=$label
     job_log[$!]=$log
+    job_step[$!]=$step
+    step_remaining[$step]=$(( ${step_remaining[$step]:-0} + 1 ))
+}
+
+ui_clear() { (( ui )) && printf '\r\e[2K' >&2; }
+
+ui_render() {
+    (( ui )) || return 0
+    local s running=() elapsed=$(( SECONDS - apply_start )) msg
+    for s in "${STEPS[@]}"; do
+        (( ${step_remaining[$s]:-0} > 0 )) && running+=("$s")
+    done
+    spin_i=$(( (spin_i + 1) % ${#SPIN[@]} ))
+    printf -v msg '%s %d/%d steps done · %02d:%02d' \
+        "${SPIN[$spin_i]}" "$done_count" "$total" $(( elapsed / 60 )) $(( elapsed % 60 ))
+    (( ${#running[@]} )) && msg+=" · ${running[*]}"
+    printf '\r\e[2K%s' "$msg" >&2
 }
 
 # Wait for every started job, printing each one's output as it finishes.
 finish_jobs() {
-    local pid rc
+    local pid rc candidate step
     while (( ${#job_label[@]} )); do
-        pid=
-        wait -n -p pid "${!job_label[@]}"
-        rc=$?
-        [[ -n $pid ]] || break
+        if (( ui )); then
+            ui_render
+            pid=
+            for candidate in "${!job_label[@]}"; do
+                if ! kill -0 "$candidate" 2>/dev/null; then
+                    pid=$candidate
+                    break
+                fi
+            done
+            if [[ -z $pid ]]; then
+                sleep 0.2
+                continue
+            fi
+            wait "$pid" 2>/dev/null
+            rc=$?
+        else
+            pid=
+            wait -n -p pid "${!job_label[@]}"
+            rc=$?
+            [[ -n $pid ]] || break
+        fi
+        ui_clear
         printf '\n== %s ==\n' "${job_label[$pid]}"
         [[ -s ${job_log[$pid]} ]] && printf '%s\n' "$(< "${job_log[$pid]}")"
         case $rc in
@@ -65,8 +109,12 @@ finish_jobs() {
             130|143) exit "$rc" ;;
             *) failed+=("${job_label[$pid]}") ;;
         esac
-        unset "job_label[$pid]" "job_log[$pid]"
+        step=${job_step[$pid]}
+        step_remaining[$step]=$(( ${step_remaining[$step]} - 1 ))
+        (( ${step_remaining[$step]} == 0 )) && (( done_count+=1 ))
+        unset "job_label[$pid]" "job_log[$pid]" "job_step[$pid]"
     done
+    ui_clear
 }
 
 # bootc tracks :latest. A machine still pinned to a dated tag by the old updater is
@@ -133,18 +181,27 @@ mise_step() {
     mise upgrade --global --yes
 }
 
+dotfiles_step() {
+    local drift rc=0
+    systemctl --user start --wait chezmoi-update.service || rc=1
+    if drift=$(chezmoi status --exclude=scripts 2>/dev/null) && [[ -n $drift ]]; then
+        printf '\nNote: dotfiles with local changes kept (save: chezmoi re-add; discard: chezmoi apply --force <file>):\n%s\n' "$drift"
+    fi
+    return "$rc"
+}
+
 report() {
     printf '\n%s\n' "$1" >&2
     printf '  - %s\n' "${failed[@]}" >&2
 }
 
 if [[ $mode == check ]]; then
-    wants image && start_job 'System image' image_step check
+    wants image && start_job 'System image' image image_step check
     if wants flatpak; then
-        start_job 'System Flatpaks' flatpak_step check --system
-        start_job 'User Flatpaks' flatpak_step check --user
+        start_job 'System Flatpaks' flatpak flatpak_step check --system
+        start_job 'User Flatpaks' flatpak flatpak_step check --user
     fi
-    wants mise && start_job 'Global mise tools' mise_step check
+    wants mise && start_job 'Global mise tools' mise mise_step check
     finish_jobs
     if (( ${#failed[@]} )); then
         report 'Check steps failed:'
@@ -163,26 +220,25 @@ if wants image || wants flatpak; then
     while sleep 60; do sudo -n -v || exit; done >/dev/null 2>&1 &
 fi
 
-wants image && start_job 'System image' image_step apply
+apply_start=$SECONDS
+for s in "${STEPS[@]}"; do wants "$s" && (( total+=1 )); done
+
+wants image && start_job 'System image' image image_step apply
 if wants flatpak; then
-    start_job 'System Flatpaks' flatpak_step apply --system
-    start_job 'User Flatpaks' flatpak_step apply --user
+    start_job 'System Flatpaks' flatpak flatpak_step apply --system
+    start_job 'User Flatpaks' flatpak flatpak_step apply --user
 fi
-wants distrobox && start_job 'Distroboxes' distrobox_step apply
+wants distrobox && start_job 'Distroboxes' distrobox distrobox_step apply
 finish_jobs
 
 # Own repos: trusted. Dotfiles go before DMS/mise: their configs come from them.
 if wants dotfiles; then
-    printf '\n== Dotfiles ==\n'
-    systemctl --user start --wait chezmoi-update.service || failed+=("Dotfiles")
-    # Local drift is normal: the skip policy keeps those files, so just list them.
-    if drift=$(chezmoi status --exclude=scripts 2>/dev/null) && [[ -n $drift ]]; then
-        printf '\nNote: dotfiles with local changes kept (save: chezmoi re-add; discard: chezmoi apply --force <file>):\n%s\n' "$drift"
-    fi
+    start_job 'Dotfiles' dotfiles dotfiles_step
+    finish_jobs
 fi
 
-wants dms && start_job 'DMS plugins' dms plugins restore
-wants mise && start_job 'Global mise tools' mise_step apply
+wants dms && start_job 'DMS plugins' dms dms plugins restore
+wants mise && start_job 'Global mise tools' mise mise_step apply
 finish_jobs
 
 if (( ${#failed[@]} )); then
