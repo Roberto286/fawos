@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import pty
 import select
 import subprocess
 import tempfile
@@ -67,6 +68,27 @@ esac
 exit 0
 """
 
+FAKE_RPM_OSTREE_STAGING = """#!/usr/bin/bash
+staged=false
+[[ -f ${STAGED_FLAG-} ]] && staged=true
+printf '{"deployments":['
+printf '{"booted":true,"staged":false,"container-image-reference":"ostree-image-signed:docker://ghcr.io/roberto286/fawos:latest"},'
+printf '{"booted":false,"staged":%s}]}\\n' "$staged"
+"""
+
+FAKE_RPM_OSTREE_STAGED = """#!/usr/bin/bash
+echo '{"deployments":[{"booted":true,"container-image-reference":"ostree-image-signed:docker://ghcr.io/roberto286/fawos:latest"},{"staged":true}]}'
+"""
+
+FAKE_BOOTC_STAGING = """#!/usr/bin/bash
+echo "$*" >> "$BOOTC_LOG"
+[[ -z ${STAGED_FLAG-} ]] || touch "$STAGED_FLAG"
+"""
+
+FAKE_SYSTEMCTL = """#!/usr/bin/bash
+echo "$*" >> "$SYSTEMCTL_LOG"
+"""
+
 
 def install_fakes(tmp, fakes):
     for name, body in fakes.items():
@@ -85,6 +107,7 @@ class UpdateExecutionTests(unittest.TestCase):
                 "FLATPAK_LOG": str(tmp / "flatpak.log"),
                 "BOOTC_LOG": str(tmp / "bootc.log"),
                 "MISE_LOG": str(tmp / "mise.log"),
+                "SYSTEMCTL_LOG": str(tmp / "systemctl.log"),
                 **extra_env,
             }
             result = subprocess.run(
@@ -92,10 +115,60 @@ class UpdateExecutionTests(unittest.TestCase):
             )
             logs = {
                 name: (tmp / f"{name}.log").read_text()
-                for name in ("flatpak", "bootc", "mise")
+                for name in ("flatpak", "bootc", "mise", "systemctl")
                 if (tmp / f"{name}.log").exists()
             }
             return result, logs
+
+    def run_update_pty(self, fakes, answer):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            install_fakes(tmp, fakes)
+            env = {
+                "PATH": f"{tmp}:/usr/bin",
+                "BOOTC_LOG": str(tmp / "bootc.log"),
+                "SYSTEMCTL_LOG": str(tmp / "systemctl.log"),
+                "STAGED_FLAG": str(tmp / "staged"),
+            }
+            master, slave = pty.openpty()
+            proc = subprocess.Popen(
+                [str(SCRIPT), "image"],
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                env=env,
+            )
+            os.close(slave)
+            slave = None
+            chunks = []
+            sent = False
+            deadline = time.monotonic() + 10
+            try:
+                while time.monotonic() < deadline:
+                    ready, _, _ = select.select([master], [], [], 0.2)
+                    if ready:
+                        try:
+                            data = os.read(master, 4096)
+                        except OSError:
+                            break
+                        if not data:
+                            break
+                        chunks.append(data)
+                        if not sent and b"Reboot" in b"".join(chunks):
+                            os.write(master, answer)
+                            sent = True
+                    elif proc.poll() is not None:
+                        break
+                else:
+                    proc.kill()
+                proc.wait(timeout=5)
+            finally:
+                if slave is not None:
+                    os.close(slave)
+                os.close(master)
+            output = b"".join(chunks).decode(errors="replace")
+            log = tmp / "systemctl.log"
+            return proc.returncode, output, log.read_text() if log.exists() else ""
 
     def test_flatpak_apply_updates_and_cleans_unused(self):
         result, logs = self.run_update(("flatpak",), {"flatpak": FAKE_FLATPAK, "sudo": FAKE_SUDO})
@@ -123,6 +196,75 @@ class UpdateExecutionTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(expected, logs["bootc"].splitlines(), tag)
+
+    def test_staged_image_prompts_and_reboots_on_enter(self):
+        rc, output, log = self.run_update_pty(
+            {
+                "rpm-ostree": FAKE_RPM_OSTREE_STAGING,
+                "bootc": FAKE_BOOTC_STAGING,
+                "sudo": FAKE_SUDO,
+                "systemctl": FAKE_SYSTEMCTL,
+            },
+            b"\n",
+        )
+        self.assertEqual(rc, 0, output)
+        self.assertIn("[Y/n]", output)
+        self.assertEqual(log.splitlines(), ["reboot"])
+
+    def test_staged_image_prompt_no_skips_reboot(self):
+        rc, output, log = self.run_update_pty(
+            {
+                "rpm-ostree": FAKE_RPM_OSTREE_STAGING,
+                "bootc": FAKE_BOOTC_STAGING,
+                "sudo": FAKE_SUDO,
+                "systemctl": FAKE_SYSTEMCTL,
+            },
+            b"n\n",
+        )
+        self.assertEqual(rc, 0, output)
+        self.assertIn("[Y/n]", output)
+        self.assertEqual(log, "")
+
+    def test_staged_image_noninteractive_prints_hint_without_reboot(self):
+        result, logs = self.run_update(
+            ("image",),
+            {
+                "rpm-ostree": FAKE_RPM_OSTREE_STAGED,
+                "bootc": FAKE_BOOTC_STAGING,
+                "sudo": FAKE_SUDO,
+                "systemctl": FAKE_SYSTEMCTL,
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Reboot to activate", result.stdout)
+        self.assertNotIn("systemctl", logs)
+
+    def test_image_without_staged_update_does_not_mention_reboot(self):
+        rpm_ostree = (
+            "#!/usr/bin/bash\n"
+            "echo '{\"deployments\":[{\"booted\":true,"
+            "\"container-image-reference\":\"ostree-image-signed:docker://ghcr.io/roberto286/fawos:latest\"}]}'\n"
+        )
+        result, logs = self.run_update(
+            ("image",),
+            {
+                "rpm-ostree": rpm_ostree,
+                "bootc": FAKE_BOOTC_STAGING,
+                "sudo": FAKE_SUDO,
+                "systemctl": FAKE_SYSTEMCTL,
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Reboot", result.stdout)
+        self.assertNotIn("systemctl", logs)
+
+    def test_flatpak_only_does_not_mention_reboot(self):
+        result, logs = self.run_update(
+            ("flatpak",), {"flatpak": FAKE_FLATPAK, "sudo": FAKE_SUDO, "systemctl": FAKE_SYSTEMCTL}
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Reboot", result.stdout)
+        self.assertNotIn("systemctl", logs)
 
     def test_step_failure_does_not_abort_or_rollback_other_steps(self):
         fake_mise = '#!/usr/bin/bash\necho "$*" >> "$MISE_LOG"\n'

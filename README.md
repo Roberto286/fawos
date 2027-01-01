@@ -46,7 +46,7 @@ The command updates:
 
 Failed steps are listed at the end and the command exits with status 1; other steps are still attempted. Interrupting the command stops it. Successful updates are not rolled back when another step fails.
 
-There is no automatic reboot. Reboot manually to activate any staged system image; Flatpak, dotfile, and mise updates apply separately. The base image's automatic update timers are disabled so nothing updates behind `fawos-update`'s back. Firmware flashing is not performed.
+When the image step stages a new system image, `fawos-update` ends by asking whether to reboot, with yes as the default (press Enter). Answer no to reboot later; without an interactive terminal it only prints a reminder. Flatpak, dotfile, and mise updates apply separately. The base image's automatic update timers are disabled so nothing updates behind `fawos-update`'s back. Firmware flashing is not performed.
 
 ## Kernel
 

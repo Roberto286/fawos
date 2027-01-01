@@ -136,9 +136,14 @@ image_step() {
         return 0
     fi
     if [[ $ref =~ :[0-9]{8}$ ]]; then
-        sudo -n bootc switch "$repo:latest"
+        sudo -n bootc switch "$repo:latest" || return 1
     else
-        sudo -n bootc upgrade
+        sudo -n bootc upgrade || return 1
+    fi
+    # Only a staged deployment needs a reboot; bootc upgrade with no update stages nothing.
+    if rpm-ostree status --json 2>/dev/null |
+        jq -e 'any(.deployments[]; .staged == true)' >/dev/null; then
+        touch "$state/reboot"
     fi
 }
 
@@ -245,4 +250,20 @@ if (( ${#failed[@]} )); then
     report 'Update steps failed:'
     exit 1
 fi
-printf '\nAll updates applied. Reboot to activate a staged system image.\n'
+printf '\nAll updates applied.\n'
+if [[ -f $state/reboot ]]; then
+    if [[ -t 0 ]]; then
+        read -r -p 'Reboot to activate the staged system image? [Y/n] ' answer || answer=n
+        case ${answer,,} in
+            ''|y|yes)
+                sudo -n systemctl reboot || {
+                    printf 'Reboot failed; reboot manually.\n' >&2
+                    exit 1
+                }
+                ;;
+            *) printf 'Reboot later to activate the staged system image.\n' ;;
+        esac
+    else
+        printf 'Reboot to activate the staged system image.\n'
+    fi
+fi
